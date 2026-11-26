@@ -1,0 +1,42 @@
+import serial
+import time
+import subprocess
+
+ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=115200)
+subprocess.Popen(["bash", "reset.sh"], stderr=subprocess.DEVNULL)
+ser.flush()
+
+ser.write(b"\xde")
+time.sleep(0.020)
+ser.write(b"\xad")
+time.sleep(0.020)
+ser.write(b"\xc0")
+time.sleep(0.020)
+ser.write(b"\xde")
+time.sleep(0.020)
+
+with open("firmware.bin", "rb") as f:
+    b = f.read();
+
+l = len(b)
+if (len(b) % 8 != 0):
+    l += 4
+
+size_bytes = l.to_bytes(4, byteorder="little")
+print(size_bytes)
+
+# 3. Send each byte of the size with the 20ms delay
+for byte in size_bytes:
+    ser.write(bytes([byte]))
+    time.sleep(0.020)
+
+for i in b:
+    ser.write(i.to_bytes())
+    print(i.to_bytes())
+    time.sleep(0.020)
+
+if (len(b) % 8 != 0):
+    for i in range(4):
+        ser.write(b"\x00")
+
+print("DONEKFDKLSJFKLSJ")

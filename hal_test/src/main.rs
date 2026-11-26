@@ -15,12 +15,12 @@ use panic_halt as _; // you can put a breakpoint on `rust_begin_unwind` to catch
 use cortex_m_rt::entry;
 
 use core::arch::asm;
-use mspm0l2228_hal::{pac, trng};
+use mspm0l2228_hal::pac;
 
 #[inline(always)]
 fn delay(millis: u32) {
     // 75449 -> .98126864
-    for _ in 0..(millis * 76889 / 1000) {
+    for _ in 0..(millis * 76889 / 10) {
         unsafe { asm!("nop") };
     }
 }
@@ -29,45 +29,12 @@ fn delay(millis: u32) {
 fn main() -> ! {
     let p = pac::Peripherals::take().unwrap();
     let gpioa = mspm0l2228_hal::gpio::gpioa::new(p.gpioa);
-    let gpiob = mspm0l2228_hal::gpio::gpiob::new(p.gpiob);
     let gpioa_pins = gpioa.pins();
-    let gpiob_pins = gpiob.pins();
     let mut blue_led = gpioa_pins.pin16.into_output();
-    let mut red_led = gpiob_pins.pin10.into_output();
-    let mut green_led = gpiob_pins.pin9.into_output();
-
-    blue_led.set_high();
-    let trng = mspm0l2228_hal::trng::Trng::new(p.trng, trng::ClockDiv::Div2);
-    blue_led.set_low();
-
-    match trng {
-        Ok(trng) => loop {
-            let x = trng.trng_gen_u32();
-            match x % 3 {
-                0 => blue_led.set_high(),
-                1 => red_led.set_high(),
-                2 => green_led.set_high(),
-                _ => (),
-            };
-            let x = trng.trng_gen_u32();
-            match x % 3 {
-                0 => blue_led.set_low(),
-                1 => red_led.set_low(),
-                2 => green_led.set_low(),
-                _ => (),
-            };
-        },
-        Err(trng::TrngInitError::AnalogBlockHealthCheck) => loop {
-            red_led.set_high();
-            delay(100);
-            red_led.set_low();
-            delay(100);
-        },
-        Err(trng::TrngInitError::DigitalBlockHealthCheck(_err)) => loop {
-            green_led.set_high();
-            delay(100);
-            green_led.set_low();
-            delay(100);
-        },
+    loop {
+        blue_led.set_high();
+        delay(500);
+        blue_led.set_low();
+        delay(500);
     }
 }

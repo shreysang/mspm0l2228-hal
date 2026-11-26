@@ -1,10 +1,10 @@
 pub struct UartConfig {
-    pub mode: UartMode,                // Communication mode and protocol
-    pub direction: UartDirection,      // TX/RX enable configuration
+    pub mode: UartMode, // Communication mode and protocol
+    pub direction: UartDirection, // TX/RX enable configuration
     pub flow_control: UartFlowControl, // Flow control configuration
-    pub parity: UartParity,            // Parity configuration
-    pub word_length: UartWordLength,   // Word length
-    pub stop_bits: UartStopBits,       // Stop bits configuration
+    pub parity: UartParity, // Parity configuration
+    pub word_length: UartWordLength, // Word length
+    pub stop_bits: UartStopBits, // Stop bits configuration
     pub baud_rate: BaudRate,
     pub enable_fifo: bool,
     pub oversampling_rate: UartOversamplingRate,

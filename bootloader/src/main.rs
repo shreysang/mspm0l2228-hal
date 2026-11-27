@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use ed25519_dalek::ed25519::signature;
 use mspm0l2228_hal::gpio::gpiob_mod::Pin;
 // pick a panicking behavior
 use panic_halt as _; // you can put a breakpoint on `rust_begin_unwind` to catch panics
@@ -12,6 +13,7 @@ use cortex_m_rt::entry;
 
 use core::arch::asm;
 use core::panic;
+use ed25519_dalek::{Signature, VerifyingKey};
 use mspm0l2228_hal::dma;
 use mspm0l2228_hal::flash::Flash;
 use mspm0l2228_hal::mpu::mpu_config::{
@@ -21,6 +23,58 @@ use mspm0l2228_hal::mpu::{ArrayVec, Mpu};
 use mspm0l2228_hal::pac::CorePeripherals;
 use mspm0l2228_hal::pac::{self, Peripherals};
 use mspm0l2228_hal::uart::{Uart0, UartRead};
+
+/// Ed25519 public keys of the trusted vendors. Index = uid - 1.
+static VENDOR_KEYS: [[u8; 32]; 8] = [
+    // vendor 1
+    [
+        0xfe, 0x30, 0x84, 0xea, 0xc7, 0xa3, 0xe2, 0x5c, 0xd9, 0x32, 0x57, 0x76, 0x9c, 0x07, 0x50,
+        0x96, 0xde, 0x5c, 0x32, 0x5a, 0xb6, 0xfb, 0x4b, 0xe2, 0xc7, 0xaf, 0xb8, 0x07, 0x73, 0x7f,
+        0xf3, 0x7e,
+    ],
+    // vendor 2
+    [
+        0xd9, 0x72, 0xb6, 0xa1, 0x08, 0x11, 0xf1, 0x28, 0xaf, 0x66, 0x0a, 0x04, 0x4b, 0x4d, 0x6e,
+        0x4b, 0x08, 0xf2, 0x1c, 0x88, 0xb0, 0x65, 0xf7, 0x7f, 0xef, 0x83, 0xb5, 0x55, 0x32, 0xb4,
+        0x41, 0x9e,
+    ],
+    // vendor 3
+    [
+        0xf0, 0xa2, 0x04, 0x4b, 0x62, 0xa1, 0x74, 0x95, 0xca, 0xe8, 0x0e, 0x7b, 0xd0, 0x63, 0xc8,
+        0xd5, 0xee, 0x6c, 0x5f, 0xf1, 0xd7, 0xd6, 0x90, 0x18, 0x34, 0xce, 0xa5, 0x2d, 0xb6, 0xbd,
+        0xa6, 0x02,
+    ],
+    // vendor 4
+    [
+        0x78, 0xfa, 0x7f, 0xe4, 0xf5, 0xda, 0xac, 0x93, 0x06, 0x6e, 0x32, 0xcb, 0x79, 0x42, 0xf2,
+        0xfd, 0xb9, 0x34, 0xa5, 0x73, 0x9a, 0x30, 0xbc, 0x4d, 0xef, 0xf5, 0x40, 0x38, 0xe5, 0xe1,
+        0x2d, 0x9e,
+    ],
+    // vendor 5
+    [
+        0xe1, 0x10, 0x77, 0xe9, 0x84, 0x12, 0x7b, 0x45, 0x0a, 0x20, 0x94, 0x23, 0x9b, 0xe6, 0x92,
+        0x19, 0xc6, 0x81, 0x65, 0xa0, 0x9e, 0x99, 0xdc, 0xf0, 0x6b, 0xa0, 0x96, 0xae, 0xa1, 0x3e,
+        0x03, 0x81,
+    ],
+    // vendor 6
+    [
+        0x5c, 0xe1, 0x9d, 0xfc, 0x9d, 0x89, 0x86, 0xe6, 0xc8, 0x71, 0x73, 0x0a, 0xed, 0x5e, 0xbd,
+        0x9d, 0x93, 0xcd, 0x17, 0x24, 0xb3, 0x0d, 0x7f, 0x19, 0xb2, 0x4b, 0xa9, 0xc0, 0x58, 0x80,
+        0x88, 0x22,
+    ],
+    // vendor 7
+    [
+        0xe6, 0x21, 0x5e, 0x18, 0xd1, 0xf9, 0xf4, 0x5b, 0x21, 0x43, 0x07, 0x2d, 0x17, 0x64, 0xd5,
+        0xf4, 0x82, 0x99, 0x2e, 0x37, 0x76, 0x4b, 0x41, 0x12, 0x7e, 0x4a, 0x95, 0x2c, 0xcb, 0x03,
+        0xc3, 0xe1,
+    ],
+    // vendor 8
+    [
+        0x9e, 0x9b, 0x06, 0xe5, 0x06, 0x0c, 0xeb, 0x54, 0x7a, 0x3c, 0xd2, 0x1d, 0x57, 0xb6, 0xc4,
+        0xba, 0x95, 0x1b, 0x91, 0x51, 0x32, 0x77, 0x9d, 0xec, 0xef, 0xdc, 0x55, 0x5b, 0x1b, 0x18,
+        0x05, 0x05,
+    ],
+];
 
 #[inline(always)]
 fn delay(millis: u32) {
@@ -169,16 +223,6 @@ unsafe fn bootload() -> ! {
         mpu.configure_unprivileged(&regions);
         cortex_m::interrupt::enable();
 
-        // core::arch::asm!(
-        //     "msr psp, {sp}",
-        //     "msr control, {ctl}",     // 3 = SPSEL | nPRIV
-        //     "isb",
-        //     "bx {entry}",
-        //     sp = in(reg) initial_sp,
-        //     ctl = in(reg) 3u32,
-        //     entry = in(reg) reset_vector,
-        //     options(noreturn),
-        // );
         core::arch::asm!(
             "svc 0",
             in("r0") 0x2020_4000,     // 0x2020_4000, chosen by you, not read from the image
@@ -217,6 +261,17 @@ fn flash_write(addr: u32, buf: &[u32], flash: &Flash) {
         // red_led.set_high();
         panic!();
     }
+}
+
+fn verify_image(uid: u32, message: &[u8], sig: &[u8; 64]) -> bool {
+    let Some(key_bytes) = VENDOR_KEYS.get((uid as usize).wrapping_sub(1)) else {
+        return false; // uid out of range
+    };
+    let Ok(key) = VerifyingKey::from_bytes(key_bytes) else {
+        return false;
+    };
+    let signature = Signature::from_bytes(sig);
+    key.verify_strict(message, &signature).is_ok()
 }
 
 #[entry]
@@ -270,6 +325,11 @@ fn main() -> ! {
         let uid = read_u32(&uart);
         let vnum = read_u32(&uart);
 
+        let mut signature: [u8; 64] = [0; 64];
+        for i in 0..64 {
+            signature[i] = uart.read_byte_blocking();
+        }
+
         red_led.set_low();
         green_led.set_low();
 
@@ -287,6 +347,13 @@ fn main() -> ! {
         }
 
         //c checking happens TODO
+        let mut buf: [u8; 1024] = [0; 1024];
+        flash.simple_read(stage_addr, &mut buf);
+
+        if (!verify_image(uid, &buf[..size as usize], &signature)) {
+            red_led.set_high();
+            panic!();
+        }
 
         let slot = uid;
         if slot == 0 || slot > 8 {
@@ -294,22 +361,19 @@ fn main() -> ! {
             panic!();
         }
 
-        let mut buf: [u8; 16] = [0; 16];
-        flash.simple_read(0x10000 + slot * 0x3000, &mut buf);
+        let mut buf_head: [u8; 16] = [0; 16];
+        flash.simple_read(0x10000 + slot * 0x3000, &mut buf_head);
 
-        if buf[0] != 0xff {
-            let stored_vnum = buf[12] as u32
-                + ((buf[13] as u32) << 8)
-                + ((buf[14] as u32) << 16)
-                + ((buf[15] as u32) << 24);
+        if buf_head[0] != 0xff {
+            let stored_vnum = buf_head[12] as u32
+                + ((buf_head[13] as u32) << 8)
+                + ((buf_head[14] as u32) << 16)
+                + ((buf_head[15] as u32) << 24);
             if stored_vnum >= vnum {
                 red_led.set_high();
                 panic!();
             }
         }
-
-        let mut buf: [u8; 1024] = [0; 1024];
-        flash.simple_read(stage_addr, &mut buf);
 
         let run_buf: [u32; 256] = core::array::from_fn(|i| {
             let chunk = buf[i * 4..(i + 1) * 4].try_into().unwrap();

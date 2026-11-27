@@ -2,6 +2,12 @@ import serial
 import time
 import subprocess
 
+from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+
+
 ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=115200)
 subprocess.Popen(["bash", "reset.sh"], stderr=subprocess.DEVNULL)
 ser.flush()
@@ -28,7 +34,16 @@ for byte in size_bytes:
     ser.write(bytes([byte]))
     time.sleep(0.020)
 
-ser.write(b"\x01")
+uid = 1
+sk = Ed25519PrivateKey.from_private_bytes(Path(f"keys/vendor_{uid}.key").read_bytes())
+signature = sk.sign(b)
+
+for byte in uid.to_bytes(4, byteorder="little"):
+    ser.write(bytes([byte]))
+    time.sleep(0.020)
+
+
+ser.write(b"\x06")
 time.sleep(0.020)
 ser.write(b"\x00")
 time.sleep(0.020)
@@ -37,14 +52,10 @@ time.sleep(0.020)
 ser.write(b"\x00")
 time.sleep(0.020)
 
-ser.write(b"\x04")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
+for i in signature:
+    ser.write(i.to_bytes())
+    print(i.to_bytes())
+    time.sleep(0.020)
 
 for i in b:
     ser.write(i.to_bytes())

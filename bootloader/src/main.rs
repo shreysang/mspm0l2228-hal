@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use mspm0l2228_hal::gpio::PinMode;
+use cortex_m::register::{control, psp};
 use mspm0l2228_hal::gpio::gpiob_mod::Pin;
 // pick a panicking behavior
 use panic_halt as _; // you can put a breakpoint on `rust_begin_unwind` to catch panics
@@ -52,10 +52,22 @@ unsafe fn bootload() -> ! {
         // supposedly flash is reset after every command
         core::ptr::write_volatile(0xE000_E180 as *mut u32, 0xFFFF_FFFF); // ICER
         core::ptr::write_volatile(0xE000_E280 as *mut u32, 0xFFFF_FFFF); // ICPR
-        core::ptr::write_volatile(0xE000_ED08 as *mut u32, 0x10000);
         cortex_m::asm::dsb();
         cortex_m::asm::isb();
-        cortex_m::asm::bootload(0x10000 as *const u32)
+        cortex_m::interrupt::enable();
+        // cortex_m::asm::bootload(0x10000 as *const u32);
+        let initial_sp = *(0x10000 as *const u32);
+        let reset_vector = *((0x10000 + 4) as *const u32);
+        core::arch::asm!(
+            "msr psp, {sp}",
+            "msr control, {ctl}",     // 3 = SPSEL | nPRIV
+            "isb",
+            "bx {entry}",
+            sp = in(reg) initial_sp,
+            ctl = in(reg) 3u32,
+            entry = in(reg) reset_vector,
+            options(noreturn),
+        );
     }
 }
 fn button_held(btn: &Pin<8>) -> bool {
@@ -78,6 +90,18 @@ fn app_is_valid() -> bool {
         && (0x10000..0x13000).contains(&(rv & !1))
 }
 
+fn flash_write(addr: u32, buf: &[u32], flash: &Flash) {
+    if flash.simple_erase_page(&addr).is_err() {
+        // red_led.set_high();
+        panic!();
+    }
+
+    if flash.simple_write(&addr, &buf).is_err() {
+        // red_led.set_high();
+        panic!();
+    }
+}
+
 #[entry]
 fn main() -> ! {
     let p = pac::Peripherals::take().unwrap();
@@ -86,7 +110,7 @@ fn main() -> ! {
     let uart = mspm0l2228_hal::uart::Uart0::new(p.uart0, &p.iomux, 115200, chans.chan2);
     let gpiob = mspm0l2228_hal::gpio::gpiob::new(p.gpiob);
     let gpiob_pins = gpiob.pins();
-    let btn = gpiob_pins.pin8.into_input_pullup();
+    let btn = gpiob_pins.pin8.into_input();
     let mut red_led = gpiob_pins.pin10.into_output();
     let mut green_led = gpiob_pins.pin9.into_output();
     red_led.set_low();
@@ -110,7 +134,6 @@ fn main() -> ! {
         c = d;
         d = uart.read_byte_blocking();
     }
-    let metadata_start: u32 = 0xffc0;
 
     if a == 0xde && b == 0xad && c == 0xc0 && d == 0xde {
         let stage_addr: u32 = 0x37000;
@@ -122,71 +145,67 @@ fn main() -> ! {
             panic!();
         }
 
+        if size > 1024 {
+            red_led.set_high();
+            panic!();
+        }
+
+        let uid = read_u32(&uart);
+        let vnum = read_u32(&uart);
+
         red_led.set_low();
         green_led.set_low();
 
         if flash.simple_erase_page(&stage_addr).is_err() {
             red_led.set_high();
-            panic!();
+            panic!(); // real
         }
 
         for i in 0..(size / 8) {
             let array = [read_u32(&uart), read_u32(&uart)];
             if flash.simple_write(&(stage_addr + 8 * i), &array).is_err() {
                 red_led.set_high();
-                panic!();
+                panic!(); // real
             }
         }
 
         //c checking happens TODO
 
-        let mut slot: u32 = 1;
-        let mut slot_buf: [u8; 16] = [0; 16];
-        for i in 1..=8 {
-            flash.simple_read(0x10000 + i * 0x3000, &mut slot_buf);
-            if slot_buf[0] == 0xff {
-                slot = i;
-                break;
+        let slot = uid;
+        if slot == 0 || slot > 8 {
+            red_led.set_high();
+            panic!();
+        }
+
+        let mut buf: [u8; 16] = [0; 16];
+        flash.simple_read(0x10000 + slot * 0x3000, &mut buf);
+
+        if buf[0] != 0xff {
+            let stored_vnum = buf[12] as u32
+                + ((buf[13] as u32) << 8)
+                + ((buf[14] as u32) << 16)
+                + ((buf[15] as u32) << 24);
+            if stored_vnum >= vnum {
+                red_led.set_high();
+                panic!();
             }
         }
 
-        let mut buf: [u8; 1008] = [0; 1008];
+        let mut buf: [u8; 1024] = [0; 1024];
         flash.simple_read(stage_addr, &mut buf);
 
-        let run_buf: [u32; 252] = core::array::from_fn(|i| {
+        let run_buf: [u32; 256] = core::array::from_fn(|i| {
             let chunk = buf[i * 4..(i + 1) * 4].try_into().unwrap();
             u32::from_le_bytes(chunk)
         });
 
-        if flash.simple_erase_page(&(0x10000 + slot * 0x3000)).is_err() {
-            red_led.set_high();
-            panic!();
-        }
-
-        let zbuf: [u32; 4] = [0; 4];
-
-        if flash
-            .simple_write(&(0x10000 + slot * 0x3000), &zbuf)
-            .is_err()
-        {
-            red_led.set_high();
-            panic!();
-        }
-
+        let head_buf: [u32; 4] = [0, 0, uid, vnum];
+        flash_write(0x10000 + slot * 0x3000, &head_buf, &flash);
+        flash_write(run_addr, &run_buf, &flash);
         if flash
             .simple_write(&(0x10000 + 16 + slot * 0x3000), &run_buf)
             .is_err()
         {
-            red_led.set_high();
-            panic!();
-        }
-
-        if flash.simple_erase_page(&run_addr).is_err() {
-            red_led.set_high();
-            panic!();
-        }
-
-        if flash.simple_write(&run_addr, &run_buf).is_err() {
             red_led.set_high();
             panic!();
         }
@@ -201,32 +220,25 @@ fn main() -> ! {
         let run_addr: u32 = 0x10000;
         let slot: u8 = uart.read_byte_blocking();
         if slot > 8 || slot == 0 {
+            red_led.set_high();
             panic!();
         }
 
         let mut slot_buf: [u8; 16] = [0; 16];
         flash.simple_read(0x10000 + slot as u32 * 0x3000, &mut slot_buf);
         if slot_buf[0] == 0xff {
+            red_led.set_high();
             panic!();
         }
 
-        let mut buf: [u8; 1008] = [0; 1008];
+        let mut buf: [u8; 1024] = [0; 1024];
         flash.simple_read(0x10000 + 16 + slot as u32 * 0x3000, &mut buf);
 
-        let run_buf: [u32; 252] = core::array::from_fn(|i| {
+        let run_buf: [u32; 256] = core::array::from_fn(|i| {
             let chunk = buf[i * 4..(i + 1) * 4].try_into().unwrap();
             u32::from_le_bytes(chunk)
         });
-
-        if flash.simple_erase_page(&run_addr).is_err() {
-            red_led.set_high();
-            panic!();
-        }
-
-        if flash.simple_write(&run_addr, &run_buf).is_err() {
-            red_led.set_high();
-            panic!();
-        }
+        flash_write(run_addr, &run_buf, &flash);
 
         green_led.set_high();
         delay(500);

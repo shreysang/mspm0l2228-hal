@@ -1,6 +1,6 @@
 pub mod mpu_config;
-use cortex_m::asm;
 use crate::mpu::mpu_config::{Region, Size};
+use cortex_m::asm;
 use mspm0l2228_pac::MPU;
 
 pub use arrayvec::ArrayVec;
@@ -117,4 +117,3 @@ impl Mpu {
         });
     }
 }
-

@@ -1,9 +1,7 @@
 #![no_std]
 #![no_main]
 
-use cortex_m::register::{control, psp};
 use mspm0l2228_hal::gpio::gpiob_mod::Pin;
-use mspm0l2228_hal::mpu::Mpu;
 // pick a panicking behavior
 use panic_halt as _; // you can put a breakpoint on `rust_begin_unwind` to catch panics
 // use panic_abort as _; // requires nightly
@@ -19,7 +17,8 @@ use mspm0l2228_hal::flash::Flash;
 use mspm0l2228_hal::mpu::mpu_config::{
     AccessPermission, CachePolicy, MemoryAttributes, Region, Size, Subregions,
 };
-use mspm0l2228_hal::pac::MPU;
+use mspm0l2228_hal::mpu::{ArrayVec, Mpu};
+use mspm0l2228_hal::pac::CorePeripherals;
 use mspm0l2228_hal::pac::{self, Peripherals};
 use mspm0l2228_hal::uart::{Uart0, UartRead};
 
@@ -69,7 +68,7 @@ unsafe fn bootload() -> ! {
             cache_policy: CachePolicy::WriteThrough,
         };
 
-        let regions = [
+        let regions: ArrayVec<Region, { Mpu::REGION_COUNT as usize }> = [
             // 0: all of flash. Unprivileged code gets nothing. Keep it executable: NX applies to
             //    privileged code too, and your bootloader and its handlers run from here.
             Region {
@@ -107,11 +106,24 @@ unsafe fn bootload() -> ! {
                 permissions: AccessPermission::NoAccess,
                 attributes: SRAM_ATTR,
             },
-        ];
+            // check later for mmio
+            Region {
+                base_addr: 0x4000_0000,
+                size: Size::S512M,
+                subregions: Subregions::ALL,
+                executable: false,
+                permissions: AccessPermission::ReadWrite,
+                attributes: MemoryAttributes::Device,
+            },
+        ]
+        .into_iter()
+        .collect();
 
-        let mpu: Mpu = Mpu::new();
+        let core = CorePeripherals::steal(); // or CorePeripherals::take().unwrap() once
+        let mut mpu = Mpu::new(core.MPU);
+        mpu.configure_unprivileged(&regions);
         cortex_m::interrupt::enable();
-        // cortex_m::asm::bootload(0x10000 as *const u32);
+
         let initial_sp = *(0x3c000 as *const u32);
         let reset_vector = *((0x3c000 + 4) as *const u32);
         core::arch::asm!(
@@ -139,11 +151,11 @@ fn button_held(btn: &Pin<8>) -> bool {
 }
 
 fn app_is_valid() -> bool {
-    let sp = unsafe { core::ptr::read_volatile(0x10000 as *const u32) };
-    let rv = unsafe { core::ptr::read_volatile((0x10000 + 4) as *const u32) };
+    let sp = unsafe { core::ptr::read_volatile(0x3c000 as *const u32) };
+    let rv = unsafe { core::ptr::read_volatile((0x3c000 + 4) as *const u32) };
     (0x2020_0000..=0x2020_4000).contains(&sp)
         && rv & 1 == 1
-        && (0x10000..0x14000).contains(&(rv & !1))
+        && (0x3c000..0x40000).contains(&(rv & !1))
 }
 
 fn flash_write(addr: u32, buf: &[u32], flash: &Flash) {
@@ -273,7 +285,7 @@ fn main() -> ! {
             bootload();
         }
     } else {
-        let run_addr: u32 = 0x10000;
+        let run_addr: u32 = 0x3c000;
         let slot: u8 = uart.read_byte_blocking();
         if slot > 8 || slot == 0 {
             red_led.set_high();

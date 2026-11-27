@@ -37,7 +37,7 @@ time.sleep(0.020)
 ser.write(b"\x00")
 time.sleep(0.020)
 
-ser.write(b"\x03")
+ser.write(b"\x04")
 time.sleep(0.020)
 ser.write(b"\x00")
 time.sleep(0.020)

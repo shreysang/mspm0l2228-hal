@@ -39,6 +39,33 @@ fn read_u32(uart: &Uart0) -> u32 {
     size
 }
 
+core::arch::global_asm!(
+    ".section .text.SVCall, \"ax\"",
+    ".global SVCall",
+    ".thumb_func",
+    "SVCall:",
+    "ldr  r0, [sp, #0]", // image stack top (the caller's r0, stacked on MSP)
+    "ldr  r1, [sp, #4]", // image entry address (the caller's r1)
+    "subs r0, r0, #32",  // room for an 8-word exception frame on the image's stack
+    "movs r2, #0",
+    "str  r2, [r0, #0]",  // r0
+    "str  r2, [r0, #4]",  // r1
+    "str  r2, [r0, #8]",  // r2
+    "str  r2, [r0, #12]", // r3
+    "str  r2, [r0, #16]", // r12
+    "str  r2, [r0, #20]", // lr
+    "str  r1, [r0, #24]", // pc = entry
+    "movs r2, #1",
+    "lsls r2, r2, #24",
+    "str  r2, [r0, #28]", // xPSR: Thumb bit
+    "msr  psp, r0",
+    "movs r0, #1",
+    "msr  control, r0",     // nPRIV = 1 (SPSEL is set by the EXC_RETURN below)
+    "ldr  r0, =0xFFFFFFFD", // EXC_RETURN: thread mode, return on PSP
+    "bx   r0",
+    ".ltorg",
+);
+
 unsafe fn bootload() -> ! {
     unsafe {
         cortex_m::interrupt::disable();
@@ -106,15 +133,33 @@ unsafe fn bootload() -> ! {
                 permissions: AccessPermission::NoAccess,
                 attributes: SRAM_ATTR,
             },
-            // check later for mmio
+            // 4: GPIOA + GPIOB, so the image can drive the LEDs
             Region {
-                base_addr: 0x4000_0000,
-                size: Size::S512M,
+                base_addr: 0x400A_0000,
+                size: Size::S16K,
                 subregions: Subregions::ALL,
                 executable: false,
                 permissions: AccessPermission::ReadWrite,
                 attributes: MemoryAttributes::Device,
             },
+            // 5: IOMUX, only if the image has to change pin functions itself (see below)
+            Region {
+                base_addr: 0x4042_8000,
+                size: Size::S4K, // probably enough: check the TRM
+                subregions: Subregions::ALL,
+                executable: false,
+                permissions: AccessPermission::ReadWrite,
+                attributes: MemoryAttributes::Device,
+            },
+            // 6: DMA: ONLY if you accept that the image can then bypass the MPU through it
+            // Region {
+            //     base_addr: 0x4042_A000,
+            //     size: Size::S4K, // assumed; check the TRM for the block size
+            //     subregions: Subregions::ALL,
+            //     executable: false,
+            //     permissions: AccessPermission::ReadWrite,
+            //     attributes: MemoryAttributes::Device,
+            // },
         ]
         .into_iter()
         .collect();
@@ -124,16 +169,20 @@ unsafe fn bootload() -> ! {
         mpu.configure_unprivileged(&regions);
         cortex_m::interrupt::enable();
 
-        let initial_sp = *(0x3c000 as *const u32);
-        let reset_vector = *((0x3c000 + 4) as *const u32);
+        // core::arch::asm!(
+        //     "msr psp, {sp}",
+        //     "msr control, {ctl}",     // 3 = SPSEL | nPRIV
+        //     "isb",
+        //     "bx {entry}",
+        //     sp = in(reg) initial_sp,
+        //     ctl = in(reg) 3u32,
+        //     entry = in(reg) reset_vector,
+        //     options(noreturn),
+        // );
         core::arch::asm!(
-            "msr psp, {sp}",
-            "msr control, {ctl}",     // 3 = SPSEL | nPRIV
-            "isb",
-            "bx {entry}",
-            sp = in(reg) initial_sp,
-            ctl = in(reg) 3u32,
-            entry = in(reg) reset_vector,
+            "svc 0",
+            in("r0") 0x2020_4000,     // 0x2020_4000, chosen by you, not read from the image
+            in("r1") 0x0003_c0c1,           // validated entry address
             options(noreturn),
         );
     }

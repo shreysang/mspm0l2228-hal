@@ -12,6 +12,14 @@ ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=115200)
 subprocess.Popen(["bash", "reset.sh"], stderr=subprocess.DEVNULL)
 ser.flush()
 
+
+with open("firmware.bin", "rb") as f:
+    b = f.read()
+
+b += b"\x00" * (-len(b) % 8)
+l = len(b) 
+assert l % 8 == 0
+
 ser.write(b"\xde")
 time.sleep(0.020)
 ser.write(b"\xad")
@@ -20,11 +28,6 @@ ser.write(b"\xc0")
 time.sleep(0.020)
 ser.write(b"\xde")
 time.sleep(0.020)
-
-with open("firmware.bin", "rb") as f:
-    b = f.read();
-
-l = len(b) + len(b) % 8
 
 size_bytes = l.to_bytes(4, byteorder="little")
 print(size_bytes)
@@ -35,22 +38,17 @@ for byte in size_bytes:
     time.sleep(0.020)
 
 uid = 1
+vnum = 3
 sk = Ed25519PrivateKey.from_private_bytes(Path(f"keys/vendor_{uid}.key").read_bytes())
-signature = sk.sign(b)
+signature = sk.sign(uid.to_bytes(4, byteorder="little") + vnum.to_bytes(4, byteorder="little") + b)
 
 for byte in uid.to_bytes(4, byteorder="little"):
     ser.write(bytes([byte]))
     time.sleep(0.020)
 
-
-ser.write(b"\x06")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
-ser.write(b"\x00")
-time.sleep(0.020)
+for byte in vnum.to_bytes(4, byteorder="little"):
+    ser.write(bytes([byte]))
+    time.sleep(0.020)
 
 for i in signature:
     ser.write(i.to_bytes())

@@ -3,6 +3,7 @@
 
 use cortex_m::register::{control, psp};
 use mspm0l2228_hal::gpio::gpiob_mod::Pin;
+use mspm0l2228_hal::mpu::Mpu;
 // pick a panicking behavior
 use panic_halt as _; // you can put a breakpoint on `rust_begin_unwind` to catch panics
 // use panic_abort as _; // requires nightly
@@ -15,6 +16,10 @@ use core::arch::asm;
 use core::panic;
 use mspm0l2228_hal::dma;
 use mspm0l2228_hal::flash::Flash;
+use mspm0l2228_hal::mpu::mpu_config::{
+    AccessPermission, CachePolicy, MemoryAttributes, Region, Size, Subregions,
+};
+use mspm0l2228_hal::pac::MPU;
 use mspm0l2228_hal::pac::{self, Peripherals};
 use mspm0l2228_hal::uart::{Uart0, UartRead};
 
@@ -54,10 +59,61 @@ unsafe fn bootload() -> ! {
         core::ptr::write_volatile(0xE000_E280 as *mut u32, 0xFFFF_FFFF); // ICPR
         cortex_m::asm::dsb();
         cortex_m::asm::isb();
+
+        const FLASH_ATTR: MemoryAttributes = MemoryAttributes::Normal {
+            shareable: false,
+            cache_policy: CachePolicy::WriteThrough,
+        };
+        const SRAM_ATTR: MemoryAttributes = MemoryAttributes::Normal {
+            shareable: true,
+            cache_policy: CachePolicy::WriteThrough,
+        };
+
+        let regions = [
+            // 0: all of flash. Unprivileged code gets nothing. Keep it executable: NX applies to
+            //    privileged code too, and your bootloader and its handlers run from here.
+            Region {
+                base_addr: 0x0000_0000,
+                size: Size::S256K,
+                subregions: Subregions::ALL,
+                executable: true,
+                permissions: AccessPermission::NoAccess,
+                attributes: FLASH_ATTR,
+            },
+            // 1: the image's window. It overrides region 0 because it has a higher number.
+            Region {
+                base_addr: 0x0003_C000,
+                size: Size::S16K,
+                subregions: Subregions::ALL,
+                executable: true,
+                permissions: AccessPermission::ReadOnly,
+                attributes: FLASH_ATTR,
+            },
+            // 2: image RAM
+            Region {
+                base_addr: 0x2020_0000,
+                size: Size::S16K,
+                subregions: Subregions::ALL,
+                executable: false,
+                permissions: AccessPermission::ReadWrite,
+                attributes: SRAM_ATTR,
+            },
+            // 3: bootloader RAM
+            Region {
+                base_addr: 0x2020_4000,
+                size: Size::S16K,
+                subregions: Subregions::ALL,
+                executable: false,
+                permissions: AccessPermission::NoAccess,
+                attributes: SRAM_ATTR,
+            },
+        ];
+
+        let mpu: Mpu = Mpu::new();
         cortex_m::interrupt::enable();
         // cortex_m::asm::bootload(0x10000 as *const u32);
-        let initial_sp = *(0x10000 as *const u32);
-        let reset_vector = *((0x10000 + 4) as *const u32);
+        let initial_sp = *(0x3c000 as *const u32);
+        let reset_vector = *((0x3c000 + 4) as *const u32);
         core::arch::asm!(
             "msr psp, {sp}",
             "msr control, {ctl}",     // 3 = SPSEL | nPRIV
@@ -85,9 +141,9 @@ fn button_held(btn: &Pin<8>) -> bool {
 fn app_is_valid() -> bool {
     let sp = unsafe { core::ptr::read_volatile(0x10000 as *const u32) };
     let rv = unsafe { core::ptr::read_volatile((0x10000 + 4) as *const u32) };
-    (0x2020_0000..=0x2020_8000).contains(&sp)
+    (0x2020_0000..=0x2020_4000).contains(&sp)
         && rv & 1 == 1
-        && (0x10000..0x13000).contains(&(rv & !1))
+        && (0x10000..0x14000).contains(&(rv & !1))
 }
 
 fn flash_write(addr: u32, buf: &[u32], flash: &Flash) {
@@ -136,8 +192,8 @@ fn main() -> ! {
     }
 
     if a == 0xde && b == 0xad && c == 0xc0 && d == 0xde {
-        let stage_addr: u32 = 0x37000;
-        let run_addr: u32 = 0x10000;
+        let stage_addr: u32 = 0x10000;
+        let run_addr: u32 = 0x3c000;
 
         let size = read_u32(&uart);
         if size % 8 != 0 {

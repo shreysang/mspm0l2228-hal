@@ -1,4 +1,3 @@
-
 /// Memory region properties.
 #[derive(Debug, Copy, Clone)]
 pub struct Region {
@@ -44,7 +43,7 @@ pub enum MemoryAttributes {
 
 impl MemoryAttributes {
     /// Turns `self` into its bit-level representation, in order `0bSCB`.
-    pub fn to_bits( self) -> u32 {
+    pub fn to_bits(self) -> u32 {
         macro_rules! bits {
             ( C=$c:literal, B=$b:literal, S=$s:ident ) => {
                 (if $s { 1 } else { 0 } << 2) | ($c << 1) | $b
@@ -77,7 +76,6 @@ pub enum CachePolicy {
     /// Write-back cacheable region, no write-allocate.
     WriteBack,
 }
-
 
 /// Data access permissions for a memory region from unprivileged code.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

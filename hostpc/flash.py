@@ -18,9 +18,7 @@ time.sleep(0.020)
 with open("firmware.bin", "rb") as f:
     b = f.read();
 
-l = len(b)
-if (len(b) % 8 != 0):
-    l += 4
+l = len(b) + len(b) % 8
 
 size_bytes = l.to_bytes(4, byteorder="little")
 print(size_bytes)
@@ -29,6 +27,24 @@ print(size_bytes)
 for byte in size_bytes:
     ser.write(bytes([byte]))
     time.sleep(0.020)
+
+ser.write(b"\x01")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
+
+ser.write(b"\x03")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
+ser.write(b"\x00")
+time.sleep(0.020)
 
 for i in b:
     ser.write(i.to_bytes())

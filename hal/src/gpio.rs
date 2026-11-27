@@ -97,14 +97,19 @@ macro_rules! gpio {
                         pin
                     }
 
-                    pub fn into_input_pullup(&self) -> Pin<N, Input> {
+                    pub fn enable_input(&self) {
+                        let gpio = unsafe { &*$GPIO_PAC::ptr() };
                         let iomux = unsafe { &*Iomux::ptr() };
                         // PF=1 (GPIO) | PC=1 | PIPU (bit 17) | INENA (bit 18): verify bits in the TRM
                         iomux.iomux_pincm(self.pincm())
                             .write(|w| unsafe { w.bits(0x1 | 0x80 | (1 << 17) | (1 << 18)) });
-                        let gpio = unsafe { &*$GPIO_PAC::ptr() };
                         gpio.[<gpio $GPIO_PORT _doeclr31_0>]().write(|w| unsafe { w.bits(1 << N) }); // make sure output is off
-                        Pin::<N, Input>::new()
+                    }
+
+                    pub fn into_input(&self) -> Pin<N, Input> {
+                        let pin = Pin::<N, Input>::new();
+                        pin.enable_input();
+                        pin
                     }
                 }
 

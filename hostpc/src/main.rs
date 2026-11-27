@@ -34,14 +34,19 @@ fn main() -> ! {
     let gpiob_pins = gpiob.pins();
     let mut blue_led = gpioa_pins.pin16.into_output();
     let mut red_led = gpiob_pins.pin10.into_output();
+    let mut green_led = gpiob_pins.pin9.into_output();
     loop {
         blue_led.set_high();
         delay(500);
         blue_led.set_low();
         delay(500);
-        red_led.set_high();
-        delay(500);
-        red_led.set_low();
-        delay(500);
+        // red_led.set_high();
+        // delay(500);
+        // red_led.set_low();
+        // delay(500);
+        // green_led.set_high();
+        // delay(500);
+        // green_led.set_low();
+        // delay(500);
     }
 }

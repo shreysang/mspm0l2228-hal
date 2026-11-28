@@ -75,6 +75,21 @@ static VENDOR_KEYS: [[u8; 32]; 8] = [
     ],
 ];
 
+const RSTCAUSE: *const u32 = 0x400B_0220 as *const u32;
+const RESETLEVEL: *mut u32 = 0x400B_0300 as *mut u32;
+const RESETCMD: *mut u32 = 0x400B_0304 as *mut u32;
+const CAUSE_SW_SYSRST: u32 = 0x1B;
+
+pub fn reset_to_bootloader() -> ! {
+    unsafe {
+        RESETLEVEL.write_volatile(0); // 0 = SYSRST
+        RESETCMD.write_volatile(0xE400_0001); // key + GO
+    }
+    loop {
+        cortex_m::asm::nop();
+    }
+}
+
 #[inline(always)]
 fn delay(millis: u32) {
     // 75449 -> .98126864
@@ -245,9 +260,7 @@ fn button_held(btn: &Pin<8>) -> bool {
 fn app_is_valid() -> bool {
     let sp = unsafe { core::ptr::read_volatile(0x20000 as *const u32) };
     let rv = unsafe { core::ptr::read_volatile((0x20000 + 4) as *const u32) };
-    (0x2020_0000..=0x2020_4000).contains(&sp)
-        && rv & 1 == 1
-        && (0x20000..0x22000).contains(&(rv & !1))
+    sp == 0x2020_4000 && rv == 0x0002_00c1
 }
 
 fn flash_write(addr: u32, buf: &[u32], flash: &Flash) {
@@ -289,7 +302,10 @@ fn main() -> ! {
 
     let flash = Flash::new(p.flashctl, p.cpuss, p.factoryregion, p.sysctl);
 
-    if !button_held(&btn) && app_is_valid() {
+    let cause = unsafe { RSTCAUSE.read_volatile() } & 0x1F;
+    let forced = cause == CAUSE_SW_SYSRST;
+
+    if !forced && !button_held(&btn) && app_is_valid() {
         unsafe { bootload() }
     }
 
@@ -313,12 +329,16 @@ fn main() -> ! {
         let size = read_u32(&uart);
         if size % 8 != 0 {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
-        if size > 1016 {
+        if size > 1008 {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
         let uid = read_u32(&uart);
@@ -346,27 +366,31 @@ fn main() -> ! {
         }
 
         //c checking happens dowwqn
-        let mut buf: [u8; 1016] = [0; 1016];
+        let mut buf: [u8; 1008] = [0; 1008];
         flash.simple_read(stage_addr, &mut buf);
         let uid_bytes: [u8; 4] = uid.to_le_bytes();
         let vnum_bytes: [u8; 4] = vnum.to_le_bytes();
 
-        let sigbuf: [u8; 1024] = {
-            let mut out = [0; 1024];
+        let sigbuf: [u8; 1016] = {
+            let mut out = [0; 1016];
             out[..4].copy_from_slice(&uid_bytes);
             out[4..8].copy_from_slice(&vnum_bytes);
-            out[8..1024].copy_from_slice(&buf);
+            out[8..1016].copy_from_slice(&buf);
             out
         };
-        if !verify_image(uid, &sigbuf[..(size+8) as usize], &signature) {
+        if !verify_image(uid, &sigbuf[..(size + 8) as usize], &signature) {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
         let slot = uid;
         if slot == 0 || slot > 8 {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
         let mut buf_head: [u8; 16] = [0; 16];
@@ -379,11 +403,13 @@ fn main() -> ! {
                 + ((buf_head[15] as u32) << 24);
             if stored_vnum >= vnum {
                 red_led.set_high();
-                panic!();
+                delay(500);
+                red_led.set_low();
+                reset_to_bootloader();
             }
         }
 
-        let run_buf: [u32; 254] = core::array::from_fn(|i| {
+        let run_buf: [u32; 252] = core::array::from_fn(|i| {
             let chunk = buf[i * 4..(i + 1) * 4].try_into().unwrap();
             u32::from_le_bytes(chunk)
         });
@@ -396,7 +422,7 @@ fn main() -> ! {
             .is_err()
         {
             red_led.set_high();
-            panic!();
+            panic!(); // real
         }
 
         green_led.set_high();
@@ -410,20 +436,24 @@ fn main() -> ! {
         let slot: u8 = uart.read_byte_blocking();
         if slot > 8 || slot == 0 {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
         let mut slot_buf: [u8; 16] = [0; 16];
         flash.simple_read(0x20000 + slot as u32 * 0x2000, &mut slot_buf);
         if slot_buf[0] == 0xff {
             red_led.set_high();
-            panic!();
+            delay(500);
+            red_led.set_low();
+            reset_to_bootloader();
         }
 
-        let mut buf: [u8; 1016] = [0; 1016];
+        let mut buf: [u8; 1008] = [0; 1008];
         flash.simple_read(0x20000 + 16 + slot as u32 * 0x2000, &mut buf);
 
-        let run_buf: [u32; 254] = core::array::from_fn(|i| {
+        let run_buf: [u32; 252] = core::array::from_fn(|i| {
             let chunk = buf[i * 4..(i + 1) * 4].try_into().unwrap();
             u32::from_le_bytes(chunk)
         });

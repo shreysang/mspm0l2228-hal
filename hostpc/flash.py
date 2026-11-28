@@ -38,7 +38,7 @@ for byte in size_bytes:
     time.sleep(0.020)
 
 uid = 1
-vnum = 3
+vnum = 5
 sk = Ed25519PrivateKey.from_private_bytes(Path(f"keys/vendor_{uid}.key").read_bytes())
 signature = sk.sign(uid.to_bytes(4, byteorder="little") + vnum.to_bytes(4, byteorder="little") + b)
 

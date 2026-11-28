@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 
-ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=115200)
+ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=230400)
 subprocess.Popen(["bash", "reset.sh"], stderr=subprocess.DEVNULL)
 ser.flush()
 
@@ -38,7 +38,7 @@ for byte in size_bytes:
     time.sleep(0.020)
 
 uid = 1
-vnum = 5
+vnum = 6
 sk = Ed25519PrivateKey.from_private_bytes(Path(f"keys/vendor_{uid}.key").read_bytes())
 signature = sk.sign(uid.to_bytes(4, byteorder="little") + vnum.to_bytes(4, byteorder="little") + b)
 

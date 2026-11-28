@@ -10,7 +10,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-NUM_VENDORS = 8
+NUM_VENDORS = 14
 KEY_DIR = Path("keys")
 RUST_OUT = Path("vendor_keys.rs")
 

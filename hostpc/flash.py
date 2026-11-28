@@ -1,6 +1,7 @@
 import serial
 import time
 import subprocess
+import sys
 
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -37,8 +38,8 @@ for byte in size_bytes:
     ser.write(bytes([byte]))
     time.sleep(0.020)
 
-uid = 1
-vnum = 6
+uid = int(sys.argv[1])
+vnum = int(sys.argv[2])
 sk = Ed25519PrivateKey.from_private_bytes(Path(f"keys/vendor_{uid}.key").read_bytes())
 signature = sk.sign(uid.to_bytes(4, byteorder="little") + vnum.to_bytes(4, byteorder="little") + b)
 

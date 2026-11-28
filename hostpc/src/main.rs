@@ -40,13 +40,13 @@ fn main() -> ! {
         delay(500);
         blue_led.set_low();
         delay(500);
-        // red_led.set_high();
-        // delay(500);
-        // red_led.set_low();
-        // delay(500);
-        // green_led.set_high();
-        // delay(500);
-        // green_led.set_low();
-        // delay(500);
+        red_led.set_high();
+        delay(500);
+        red_led.set_low();
+        delay(500);
+        green_led.set_high();
+        delay(500);
+        green_led.set_low();
+        delay(500);
     }
 }

@@ -3,7 +3,7 @@ import time
 import subprocess
 import sys
 
-ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=115200)
+ser = serial.Serial('/dev/ttyACM0', timeout=10, baudrate=230400)
 subprocess.Popen(["bash", "reset.sh"], stderr=subprocess.DEVNULL)
 ser.flush()
 
